@@ -7,7 +7,7 @@
 //! | Service | Accessor | What it does |
 //! |---|---|---|
 //! | **Geo** | [`Bibby::geo`] | IPv4/IPv6 geolocation, SVG maps, random IPs, corrections |
-//! | **Images** | [`Bibby::images`] | Resize, crop, transform, background removal, vectorize, analyze, icons, diff, QR codes |
+//! | **Images** | [`Bibby::images`] | Resize, crop, transform, vectorize, analyze, icons, diff, QR codes |
 //! | **PDF** | [`Bibby::pdf`] | HTML/CSS (MiniJinja) and live URL to PDF rendering |
 //! | **Mailer** | [`Bibby::mailer`] | Transactional email sending (with idempotency) and email validation |
 //! | **Uploader** | [`Bibby::uploader`] | Private/public file storage, signed URLs, share links, one-time upload links |

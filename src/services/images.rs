@@ -1,6 +1,6 @@
 //! Client and types for **Bytebury Images** (`https://api.bytebury.com/images/v1`).
 //!
-//! Inspect, transform, remove backgrounds, vectorize, analyze palettes/blurhash,
+//! Inspect, transform, vectorize, analyze palettes/blurhash,
 //! prepare images for vision LLMs, generate favicon sets, diff two images, and
 //! read or generate QR codes.
 
@@ -47,18 +47,6 @@ impl<'a> ImagesClient<'a> {
     pub async fn transform(&self, request: &TransformRequest) -> Result<EncodedImage> {
         self.client
             .post_json(PRODUCT, "images/transform", request)
-            .await
-    }
-
-    /// Removes the background from an image (paid plans only; counts as 20 requests).
-    ///
-    /// Calls `POST /images/v1/images/remove-background`.
-    pub async fn remove_background(
-        &self,
-        request: &RemoveBackgroundRequest,
-    ) -> Result<EncodedImage> {
-        self.client
-            .post_json(PRODUCT, "images/remove-background", request)
             .await
     }
 
@@ -392,42 +380,6 @@ impl TransformRequest {
     }
 }
 
-/// Request body for [`ImagesClient::remove_background`].
-#[derive(Debug, Clone, Serialize)]
-pub struct RemoveBackgroundRequest {
-    /// Input image.
-    pub image: ImageSource,
-    /// Optional replacement background color (`#rrggbb` or `#rrggbbaa`); transparent if omitted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub background: Option<String>,
-    /// Output format (`png`, `webp`, or `jpeg`; default `png`).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub format: Option<ImageFormat>,
-}
-
-impl RemoveBackgroundRequest {
-    /// Creates a background-removal request for `image`.
-    pub fn new(image: ImageSource) -> Self {
-        Self {
-            image,
-            background: None,
-            format: None,
-        }
-    }
-
-    /// Sets a replacement background hex color.
-    pub fn background(mut self, hex: impl Into<String>) -> Self {
-        self.background = Some(hex.into());
-        self
-    }
-
-    /// Sets the output format (`Png`, `Webp`, or `Jpeg`).
-    pub fn format(mut self, format: ImageFormat) -> Self {
-        self.format = Some(format);
-        self
-    }
-}
-
 /// Tracing style for [`VectorizeRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -701,7 +653,7 @@ impl GenerateQrCodeRequest {
     }
 }
 
-/// Encoded image returned by transform, prepare, background removal, and QR generation endpoints.
+/// Encoded image returned by transform, prepare, and QR generation endpoints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncodedImage {
     /// Output format (e.g. `"webp"`).

@@ -145,7 +145,7 @@ impl Bibby {
         GeoClient::new(self)
     }
 
-    /// Access **Bytebury Images** (resize, transform, background removal, vectorize, analyze, icons, compare, QR codes).
+    /// Access **Bytebury Images** (resize, transform, vectorize, analyze, icons, compare, QR codes).
     pub fn images(&self) -> ImagesClient<'_> {
         ImagesClient::new(self)
     }

@@ -11,7 +11,7 @@
 | Product | Client | Capabilities |
 |---|---|---|
 | **Geo** | `client.geo()` | IPv4/IPv6 geolocation, SVG maps, random IPs, corrections |
-| **Images** | `client.images()` | Resize, crop, transform, background removal, vectorize, analyze, favicons, diff, QR codes |
+| **Images** | `client.images()` | Resize, crop, transform, vectorize, analyze, favicons, diff, QR codes |
 | **PDF** | `client.pdf()` | HTML/CSS (MiniJinja templates) & URL-to-PDF rendering, Uploader saving |
 | **Mailer** | `client.mailer()` | Transactional email (with idempotency & attachments) and email validation |
 | **Uploader** | `client.uploader()` | Raw binary uploads, signed download URLs, share links, one-time upload links, storage stats |
