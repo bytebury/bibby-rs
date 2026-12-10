@@ -103,6 +103,15 @@ impl<'a> WebhooksClient<'a> {
             .await
     }
 
+    /// Sends a test event to an endpoint immediately and returns the delivery attempt result.
+    ///
+    /// Calls `POST /webhooks/v1/endpoints/{id}/test`.
+    pub async fn test_endpoint(&self, id: i64) -> Result<DeliveryDetail> {
+        self.client
+            .post_empty(PRODUCT, &format!("endpoints/{id}/test"))
+            .await
+    }
+
     /// Publishes an event to all matching subscribed endpoints.
     ///
     /// Use [`crate::webhook_event!`] for concise inline JSON payloads.
@@ -110,6 +119,16 @@ impl<'a> WebhooksClient<'a> {
     /// Calls `POST /webhooks/v1/events`.
     pub async fn publish_event(&self, request: &PublishEventRequest) -> Result<PublishedEvent> {
         self.client.post_json(PRODUCT, "events", request).await
+    }
+
+    /// Exports audit events in chronological order (NDJSON, JSON, or CSV) with
+    /// payload SHA-256 hashes and WORM archival proof.
+    ///
+    /// Calls `GET /webhooks/v1/events/export`.
+    pub async fn export_events(&self, params: &ExportEventsParams) -> Result<String> {
+        self.client
+            .get_text_query(PRODUCT, "events/export", params)
+            .await
     }
 
     /// Lists webhook deliveries with optional endpoint, event type, and status filters.
@@ -273,14 +292,62 @@ pub struct ListEndpointsParams {
     pub page_size: Option<i64>,
 }
 
+/// How a webhook endpoint delivers events: signed HTTP POST or Bytebury-managed WORM archive.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DestinationType {
+    /// Signed HTTP(S) POST webhook delivery.
+    #[default]
+    Http,
+    /// Bytebury-managed immutable S3 Object Lock (WORM) audit archive.
+    Archive,
+}
+
+/// Output format for [`WebhooksClient::export_events`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportFormat {
+    /// Newline-delimited JSON (default).
+    #[default]
+    Ndjson,
+    /// Pretty-printed JSON array.
+    Json,
+    /// RFC 4180 CSV.
+    Csv,
+}
+
+/// Query parameters for [`WebhooksClient::export_events`].
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ExportEventsParams {
+    /// Exact event type (e.g. `"order.created"`) or prefix wildcard (e.g. `"funbanking.*"`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub event_type: Option<String>,
+    /// Inclusive UTC start date (`YYYY-MM-DD`) or RFC 3339 timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// Inclusive UTC end date (`YYYY-MM-DD`) or RFC 3339 timestamp.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+    /// Output format (`ndjson`, `json`, or `csv`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<ExportFormat>,
+    /// Maximum number of events (`1..=10000`, default `1000`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<i64>,
+}
+
 /// Request body for [`WebhooksClient::create_endpoint`].
 #[derive(Debug, Clone, Serialize)]
 pub struct CreateEndpointRequest {
     /// Endpoint name (max 100 chars).
     pub name: String,
-    /// Public `http://` or `https://` target URL.
-    pub url: String,
-    /// Event patterns to subscribe to (exact or `prefix.*`; empty receives all).
+    /// Destination type (`http` by default, or `archive` for Bytebury-managed WORM storage).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub destination_type: Option<DestinationType>,
+    /// Public `http://` or `https://` target URL (required for `http`, ignored for `archive`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// Event patterns to subscribe to (`"*"` for all events, `prefix.*`, or exact name; empty subscribes to none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_types: Option<Vec<String>>,
     /// Extra HTTP headers (max 20; supports [`crate::vault_ref!`] placeholders).
@@ -289,21 +356,55 @@ pub struct CreateEndpointRequest {
     /// Whether the endpoint starts enabled (default `true`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Opt in to Bytebury's built-in PII redaction preset (merged with `redact_fields`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redact_pii: Option<bool>,
+    /// Payload fields to mask (`"[REDACTED]"`) or hash (`"hash:<field>"`) before delivery/archival.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redact_fields: Option<Vec<String>>,
+    /// Optional Bytebury project ID to scope this endpoint to.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<i64>,
 }
 
 impl CreateEndpointRequest {
-    /// Creates a new webhook endpoint request with `name` and `url`.
+    /// Creates a new HTTP webhook endpoint request with `name` and `url`.
     pub fn new(name: impl Into<String>, url: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            url: url.into(),
+            destination_type: None,
+            url: Some(url.into()),
             event_types: None,
             headers: None,
             enabled: None,
+            redact_pii: None,
+            redact_fields: None,
+            project_id: None,
         }
     }
 
-    /// Subscribes to specific event type patterns.
+    /// Creates a new Bytebury-managed WORM audit archive endpoint request.
+    pub fn archive(name: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            destination_type: Some(DestinationType::Archive),
+            url: None,
+            event_types: None,
+            headers: None,
+            enabled: None,
+            redact_pii: None,
+            redact_fields: None,
+            project_id: None,
+        }
+    }
+
+    /// Sets the destination type (`http` or `archive`).
+    pub fn destination_type(mut self, destination_type: DestinationType) -> Self {
+        self.destination_type = Some(destination_type);
+        self
+    }
+
+    /// Subscribes to specific event type patterns (`"*"` for all events).
     pub fn event_types(mut self, types: Vec<String>) -> Self {
         self.event_types = Some(types);
         self
@@ -320,6 +421,24 @@ impl CreateEndpointRequest {
         self.enabled = Some(enabled);
         self
     }
+
+    /// Opts in to Bytebury's built-in PII redaction preset.
+    pub fn redact_pii(mut self, redact_pii: bool) -> Self {
+        self.redact_pii = Some(redact_pii);
+        self
+    }
+
+    /// Sets payload fields to redact (`"email"`, `"user.ssn"`, `"hash:ip_address"`).
+    pub fn redact_fields(mut self, fields: Vec<String>) -> Self {
+        self.redact_fields = Some(fields);
+        self
+    }
+
+    /// Scopes this endpoint to a specific Bytebury project ID.
+    pub fn project_id(mut self, project_id: i64) -> Self {
+        self.project_id = Some(project_id);
+        self
+    }
 }
 
 /// Request body for [`WebhooksClient::update_endpoint`].
@@ -331,7 +450,7 @@ pub struct UpdateEndpointRequest {
     /// Updated target URL.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
-    /// Replaces subscribed event type patterns.
+    /// Replaces subscribed event type patterns (`"*"` for all events, `[]` for none).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_types: Option<Vec<String>>,
     /// Replaces custom HTTP headers.
@@ -340,6 +459,12 @@ pub struct UpdateEndpointRequest {
     /// Enable or pause the endpoint.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
+    /// Replaces payload fields to redact (`[]` for none).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redact_fields: Option<Vec<String>>,
+    /// Optional Bytebury project ID (`> 0` scopes to that project; `0` clears it).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<i64>,
 }
 
 /// Request body for [`WebhooksClient::publish_event`].
@@ -352,6 +477,9 @@ pub struct PublishEventRequest {
     /// Optional idempotency key to deduplicate repeated publishes.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idempotency_key: Option<String>,
+    /// Optional Bytebury project ID this event originated from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<i64>,
 }
 
 /// Delivery lifecycle status.
@@ -393,14 +521,20 @@ pub struct Endpoint {
     pub id: i64,
     /// Display name.
     pub name: String,
-    /// Target URL.
+    /// Destination type (`http` or `archive`).
+    #[serde(default)]
+    pub destination_type: DestinationType,
+    /// Target URL (or `bytebury://worm-archive` for managed WORM archive endpoints).
     pub url: String,
-    /// Subscribed event patterns (empty = all events).
+    /// Subscribed event patterns (`"*"` = all events, empty = no events).
     #[serde(default)]
     pub event_types: Vec<String>,
     /// Extra HTTP headers sent on delivery.
     #[serde(default)]
     pub headers: BTreeMap<String, String>,
+    /// Payload fields redacted before delivery or WORM archival.
+    #[serde(default)]
+    pub redact_fields: Vec<String>,
     /// Signing secret (`whsec_...`) used with [`verify_signature`].
     pub secret: String,
     /// Whether the endpoint is active.
@@ -418,6 +552,9 @@ pub struct PublishedEvent {
     pub event_id: String,
     /// Number of endpoint deliveries queued.
     pub deliveries_queued: i64,
+    /// True when an existing event with the same `idempotency_key` was returned.
+    #[serde(default)]
+    pub replayed: bool,
 }
 
 /// Summary of a webhook delivery.

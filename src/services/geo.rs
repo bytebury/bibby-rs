@@ -245,6 +245,39 @@ pub enum Confidence {
     Uncertain,
 }
 
+/// Suggested cookie/tracking consent model for a jurisdiction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConsentModel {
+    /// Prior explicit opt-in consent is required before non-essential cookies
+    /// or tracking (e.g. EEA, UK, Brazil, Quebec, South Korea, India, South Africa).
+    OptIn,
+    /// Opt-out / Global Privacy Control (GPC) rights apply (e.g. US state
+    /// consumer privacy laws, Canada outside Quebec, Switzerland, Japan, Australia).
+    OptOut,
+    /// No comprehensive opt-in or opt-out privacy framework matched.
+    None,
+}
+
+/// Privacy jurisdiction flags and applicable laws for an IP address's
+/// resolved country and region.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Privacy {
+    /// True when the country is one of the 27 European Union member states.
+    pub eu: bool,
+    /// True when the country is in the European Economic Area (EU + IS, LI, NO).
+    pub eea: bool,
+    /// True when the country is the United Kingdom (GB), where UK GDPR applies.
+    pub uk: bool,
+    /// True when GDPR or UK GDPR applies (EEA + GB).
+    pub gdpr: bool,
+    /// Suggested cookie/tracking consent model (`opt_in`, `opt_out`, or `none`).
+    pub consent_model: ConsentModel,
+    /// Applicable privacy laws for this country/region (e.g. `["gdpr"]`, `["ccpa"]`).
+    #[serde(default)]
+    pub laws: Vec<String>,
+}
+
 /// Full geolocation response returned by Bytebury Geo.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct IpLocation {
@@ -277,6 +310,9 @@ pub struct IpLocation {
     pub network: Option<NetworkInfo>,
     /// Risk score and signals.
     pub risk: IpRisk,
+    /// Privacy jurisdiction flags, consent model, and applicable laws.
+    #[serde(default)]
+    pub privacy: Option<Privacy>,
     /// Primary data source for this answer.
     pub source: GeoSource,
     /// Qualitative confidence rating.

@@ -399,3 +399,116 @@ async fn cron_forms_webhooks_monitors_vault_smoke() {
         .unwrap();
     assert_eq!(dotenv, "API_KEY=secret\n");
 }
+
+#[tokio::test]
+async fn geo_privacy_and_webhooks_archive_redaction_and_export() {
+    let server = MockServer::start().await;
+
+    Mock::given(method("GET"))
+        .and(path("/geo/v1/ips/2.16.10.1"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ip": "2.16.10.1",
+            "country": { "code": "DE", "name": "Germany" },
+            "country_flag_url": "https://bytebury.com/flags/de.svg",
+            "region": null,
+            "possible_regions": [],
+            "city": "Frankfurt",
+            "city_estimated": false,
+            "postal_code": null,
+            "latitude": 50.1109,
+            "longitude": 8.6821,
+            "connection": null,
+            "timezone": "Europe/Berlin",
+            "network": null,
+            "risk": { "level": "low", "reasons": [] },
+            "privacy": {
+                "eu": true,
+                "eea": true,
+                "uk": false,
+                "gdpr": true,
+                "consent_model": "opt_in",
+                "laws": ["gdpr"]
+            },
+            "source": "db_ip",
+            "confidence": "likely",
+            "confidence_score": 0.85,
+            "map": null
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("POST"))
+        .and(path("/webhooks/v1/endpoints"))
+        .and(body_json(json!({
+            "name": "WORM Archive",
+            "destination_type": "archive",
+            "event_types": ["*"],
+            "redact_pii": true,
+            "redact_fields": ["custom_secret"]
+        })))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({
+            "id": 7,
+            "name": "WORM Archive",
+            "destination_type": "archive",
+            "url": "bytebury://worm-archive",
+            "event_types": ["*"],
+            "headers": {},
+            "redact_fields": ["email", "custom_secret"],
+            "secret": "whsec_test",
+            "enabled": true,
+            "created_at": "2026-12-10T00:00:00Z",
+            "updated_at": "2026-12-10T00:00:00Z"
+        })))
+        .mount(&server)
+        .await;
+
+    Mock::given(method("GET"))
+        .and(path("/webhooks/v1/events/export"))
+        .and(query_param("event_type", "funbanking.*"))
+        .and(query_param("format", "csv"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("event_id,event_type\nevt_1,funbanking.auth.signed_in\n"),
+        )
+        .mount(&server)
+        .await;
+
+    let client = Bibby::builder()
+        .api_token("bb_live_test")
+        .base_url(server.uri())
+        .build()
+        .unwrap();
+
+    let loc = client.geo().lookup("2.16.10.1").await.unwrap();
+    let privacy = loc.privacy.expect("privacy field");
+    assert!(privacy.eu && privacy.gdpr);
+    assert_eq!(privacy.consent_model, bibby::geo::ConsentModel::OptIn);
+    assert_eq!(privacy.laws, vec!["gdpr"]);
+
+    let ep = client
+        .webhooks()
+        .create_endpoint(
+            &bibby::webhooks::CreateEndpointRequest::archive("WORM Archive")
+                .event_types(vec!["*".into()])
+                .redact_pii(true)
+                .redact_fields(vec!["custom_secret".into()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ep.destination_type,
+        bibby::webhooks::DestinationType::Archive
+    );
+    assert_eq!(ep.redact_fields, vec!["email", "custom_secret"]);
+
+    let csv = client
+        .webhooks()
+        .export_events(&bibby::webhooks::ExportEventsParams {
+            event_type: Some("funbanking.*".into()),
+            format: Some(bibby::webhooks::ExportFormat::Csv),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert!(csv.contains("funbanking.auth.signed_in"));
+}

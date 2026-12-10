@@ -441,6 +441,7 @@ macro_rules! webhook_event {
             event_type: ::std::string::String::from($event_type),
             payload: $crate::__serde_json::json!({ $($json)* }),
             idempotency_key: ::std::option::Option::None,
+            project_id: ::std::option::Option::None,
         }
     };
     ($event_type:expr, { $($json:tt)* }, idempotency_key: $key:expr $(,)?) => {
@@ -448,6 +449,7 @@ macro_rules! webhook_event {
             event_type: ::std::string::String::from($event_type),
             payload: $crate::__serde_json::json!({ $($json)* }),
             idempotency_key: ::std::option::Option::Some(::std::string::String::from($key)),
+            project_id: ::std::option::Option::None,
         }
     };
 }
