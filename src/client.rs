@@ -29,20 +29,21 @@ pub const API_URL_ENV: &str = "BYTEBURY_API_URL";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 const DEFAULT_USER_AGENT: &str = concat!("bibby/", env!("CARGO_PKG_VERSION"));
 
-/// Wrapper that keeps API tokens out of [`Debug`] output.
+/// Wrapper that keeps API tokens out of [`Debug`] output while caching
+/// the pre-formatted `Authorization` header value.
 #[derive(Clone)]
-struct ApiToken(String);
+struct AuthHeader(HeaderValue);
 
-impl fmt::Debug for ApiToken {
+impl fmt::Debug for AuthHeader {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ApiToken(\"***\")")
+        f.write_str("AuthHeader(\"***\")")
     }
 }
 
 #[derive(Debug)]
 struct ClientInner {
     http: reqwest::Client,
-    token: ApiToken,
+    auth_header: AuthHeader,
     base_url: String,
 }
 
@@ -208,7 +209,7 @@ impl Bibby {
         self.inner
             .http
             .request(method, self.url(product, path))
-            .header(AUTHORIZATION, format!("Bearer {}", self.inner.token.0))
+            .header(AUTHORIZATION, self.inner.auth_header.0.clone())
     }
 
     pub(crate) async fn get_json<T: DeserializeOwned>(
@@ -387,7 +388,8 @@ async fn parse_text_response(resp: Response) -> Result<String> {
     if !status.is_success() {
         return Err(parse_api_error(status.as_u16(), &bytes));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    Ok(String::from_utf8(bytes.into())
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// Builder for customizing a [`Bibby`] client.
@@ -514,10 +516,14 @@ impl BibbyBuilder {
             }
         };
 
+        let mut auth_header = HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|e| Error::InvalidConfig(format!("invalid API token header: {e}")))?;
+        auth_header.set_sensitive(true);
+
         Ok(Bibby {
             inner: Arc::new(ClientInner {
                 http,
-                token: ApiToken(token),
+                auth_header: AuthHeader(auth_header),
                 base_url,
             }),
         })
